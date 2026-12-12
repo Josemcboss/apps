@@ -1,5 +1,5 @@
 name = "Authenticator"
 summary = "Offline verification codes with on-watch editing and browser imports"
-version = "0.1.0"
-author = "FMC Community"
+version = "0.1.1"
+author = "Arnav Kumar"
 screenshots = ["shots/accounts.png", "shots/code.png", "shots/actions.png"]

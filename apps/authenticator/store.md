@@ -1,3 +1,6 @@
+Category: Productivity & Utilities
+Companion: Standalone
+
 Generate verification codes offline on your Watch Pro 2. Add and edit accounts on the watch, or import Ente Auth backups, Google Authenticator QR codes and setup links through the [Authenticator website](https://cmf.arnv.dev/authenticator/).
 
 Turn the crown to switch accounts, swipe back to the list, and hold a code to edit, reorder or delete its account. A countdown ring shows when the next code arrives.
