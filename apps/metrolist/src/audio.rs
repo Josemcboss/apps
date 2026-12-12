@@ -371,6 +371,7 @@ fn decode_into(block: &[u8]) -> usize {
 mod tests {
     extern crate std;
     use super::*;
+    static BUFFERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn rms(samples: &[i16]) -> f64 {
         let sum: f64 = samples.iter().skip(256).map(|s| f64::from(*s) * f64::from(*s)).sum();
@@ -404,6 +405,7 @@ mod tests {
 
     #[test]
     fn a_block_decodes_to_its_samples() {
+        let _buffers = BUFFERS.lock().unwrap();
         // An all-zero block: predictor 0, index 0, codes 0 (no step) - silent samples.
         let mut block = [0u8; 3 + 8];
         block[2] = 0;
@@ -417,6 +419,7 @@ mod tests {
 
     #[test]
     fn the_interpolation_makes_three_samples_of_two() {
+        let _buffers = BUFFERS.lock().unwrap();
         let mut s = Stream::new();
         s.up = true;
         // unity filter and volume, so the samples come out as interpolated
@@ -469,6 +472,7 @@ mod tests {
 
     #[test]
     fn a_block_is_476_bytes_at_8_khz_and_714_upsampled() {
+        let _buffers = BUFFERS.lock().unwrap();
         let mut s = Stream::new();
         let samples = unsafe { &mut *core::ptr::addr_of_mut!(SAMPLES) };
         for i in 0..BLOCK_CODES * 2 {
