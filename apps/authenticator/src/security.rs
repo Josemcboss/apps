@@ -12,10 +12,6 @@ pub const FRAME_OVERHEAD: usize = 25;
 const REQUEST: &[u8] = b"fmc-auth-qemu/request/v1";
 const RESPONSE: &[u8] = b"fmc-auth-qemu/response/v1";
 
-#[cfg(target_os = "none")]
-pub(crate) static LINK_KEY: &[u8; KEY] =
-    b"FMC_AUTHENTICATOR_PERSONALIZATION_MARKER_V1_____________________";
-
 pub fn derive(code: &[u8], salt: &[u8; 16]) -> Option<[u8; KEY]> {
     if code.len() != PIN || !code.iter().all(u8::is_ascii_digit) {
         return None;
@@ -57,7 +53,7 @@ impl Link {
         Self {
             last: 0,
             browser: None,
-            marker: b'S',
+            marker: b'B',
         }
     }
 
@@ -73,11 +69,10 @@ impl Link {
         let tag = frame[9..25].try_into().ok()?;
         let data = &mut clear[..frame.len() - FRAME_OVERHEAD];
         data.copy_from_slice(&frame[FRAME_OVERHEAD..]);
-        let key = match frame[0] {
-            b'S' if crate::pair::personalized() => LINK_KEY,
-            b'B' if crate::pair::personalized() => self.browser.as_ref()?,
-            _ => return None,
-        };
+        if frame[0] != b'B' {
+            return None;
+        }
+        let key = self.browser.as_ref()?;
         if !open(key, &[REQUEST, &stamp], tag, data) {
             return None;
         }
@@ -86,18 +81,9 @@ impl Link {
         Some((counter, data.len()))
     }
 
-    #[inline(never)]
-    pub fn browser_key(salt: &[u8; 16]) -> [u8; KEY] {
-        let mut key = [0; KEY];
-        let _ = Hkdf::<Sha256>::new(Some(salt), LINK_KEY)
-            .expand(b"FMC approved browser key v1", &mut key);
-        key
-    }
-
-    #[inline(never)]
-    pub fn unlock_browser(&mut self, salt: &[u8; 16]) {
+    pub fn set_browser(&mut self, key: &[u8; KEY]) {
         self.browser.zeroize();
-        self.browser = Some(Self::browser_key(salt));
+        self.browser = Some(*key);
     }
 
     pub fn paired_request(&self) -> bool {
@@ -125,13 +111,8 @@ impl Link {
         frame[0] = self.marker;
         frame[1..9].copy_from_slice(&counter);
         frame[FRAME_OVERHEAD..len].copy_from_slice(data);
-        let key = if self.marker == b'B' {
-            let Some(browser) = self.browser.as_ref() else {
-                return;
-            };
-            browser
-        } else {
-            LINK_KEY
+        let Some(key) = self.browser.as_ref() else {
+            return;
         };
         if let Some(tag) = seal(key, &[RESPONSE, &counter], &mut frame[FRAME_OVERHEAD..len]) {
             frame[9..25].copy_from_slice(&tag);

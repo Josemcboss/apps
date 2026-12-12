@@ -54,7 +54,7 @@ const ENVELOPE: usize = HEADER + TAG;
 
 const RECORD_MAX: usize = 5 + 64 + 46 + 64;
 const fn scratch_bytes(accounts: usize) -> usize {
-    ENVELOPE + 7 + accounts * RECORD_MAX
+    ENVELOPE + 7 + accounts * RECORD_MAX + 68
 }
 pub const LEGACY_SCRATCH_BYTES: usize = scratch_bytes(LEGACY_ACCOUNTS);
 pub const SCRATCH_BYTES: usize = scratch_bytes(MAX_ACCOUNTS);
@@ -79,11 +79,16 @@ pub const EMPTY: Entry = Entry {
 pub struct Vault<'a> {
     entries: &'a mut [Entry],
     offset: i16,
+    pub browser: [u8; KEY],
 }
 
 impl<'a> Vault<'a> {
     pub fn new(entries: &'a mut [Entry]) -> Self {
-        Self { entries, offset: 0 }
+        Self {
+            entries,
+            offset: 0,
+            browser: [0; KEY],
+        }
     }
 
     pub fn clear(&mut self) {
@@ -92,6 +97,7 @@ impl<'a> Vault<'a> {
             *entry = EMPTY;
         }
         self.offset = 0;
+        self.browser.zeroize();
     }
 
     #[inline(never)]
@@ -113,6 +119,21 @@ impl<'a> Vault<'a> {
                 None
             }
         }
+    }
+
+    pub fn restore(&mut self, accounts: &mut Accounts, bytes: &[u8]) -> Option<usize> {
+        let (records, browser) =
+            if bytes.len() >= 68 && &bytes[bytes.len() - 68..bytes.len() - 64] == b"BRL1" {
+                (&bytes[..bytes.len() - 68], Some(&bytes[bytes.len() - 64..]))
+            } else {
+                (bytes, None)
+            };
+        let count = self.append(accounts, records)?;
+        self.browser.zeroize();
+        if let Some(key) = browser {
+            self.browser.copy_from_slice(key);
+        }
+        Some(count)
     }
 
     fn decode_into(&mut self, accounts: &mut Accounts, mut bytes: &[u8]) -> Option<(usize, i16)> {
@@ -290,15 +311,6 @@ impl<'a> Transfer<'a> {
     }
 
     #[cfg(target_os = "none")]
-    pub fn browser_salt(&mut self, api: &Api) -> Option<[u8; 16]> {
-        let len = api.load(self.bytes);
-        let salt = (len >= (HEADER + TAG) as i32 && self.bytes.starts_with(PIN_VAULT))
-            .then(|| self.bytes[4..20].try_into().unwrap());
-        self.bytes.zeroize();
-        salt
-    }
-
-    #[cfg(target_os = "none")]
     #[inline(never)]
     pub fn unlock(
         &mut self,
@@ -331,7 +343,7 @@ impl<'a> Transfer<'a> {
                 *problem = Some(VaultProblem::Capacity);
                 return None;
             }
-            vault.append(accounts, payload)?;
+            vault.restore(accounts, payload)?;
             *key_out = Some(key);
             Some(stamp)
         })();
@@ -383,6 +395,11 @@ impl<'a> Transfer<'a> {
                 self.bytes[cursor..cursor + data.len()].copy_from_slice(data);
                 cursor += data.len();
             }
+        }
+        if vault.browser.iter().any(|&byte| byte != 0) {
+            self.bytes[cursor..cursor + 4].copy_from_slice(b"BRL1");
+            self.bytes[cursor + 4..cursor + 68].copy_from_slice(&vault.browser);
+            cursor += 68;
         }
         let (header, body) = self.bytes[..cursor].split_at_mut(HEADER);
         let (tag, payload) = body.split_at_mut(TAG);
@@ -474,4 +491,21 @@ fn failed_import_preserves_saved_entries() {
     assert_eq!(accounts.get(0).unwrap().label(), "Demo");
     assert_eq!(vault.settings(0).2, b"abcdefghij");
     assert_eq!(vault.entries[1].secret, [0; 64]);
+}
+
+#[test]
+fn saved_browser_link_is_optional_and_imports_preserve_it() {
+    let mut entries = [EMPTY; LEGACY_ACCOUNTS];
+    let mut vault = Vault::new(&mut entries);
+    let mut labels = [crate::model::Account::EMPTY; LEGACY_ACCOUNTS];
+    let mut accounts = Accounts::new(&mut labels);
+    let mut saved = std::vec::Vec::from(&b"OTP1\0\0\0"[..]);
+    saved.extend_from_slice(b"BRL1");
+    saved.extend_from_slice(&[7; KEY]);
+    assert_eq!(vault.restore(&mut accounts, &saved), Some(0));
+    assert_eq!(vault.browser, [7; KEY]);
+    assert_eq!(vault.append(&mut accounts, b"OTP1\0\0\0"), Some(0));
+    assert_eq!(vault.browser, [7; KEY]);
+    assert_eq!(vault.restore(&mut accounts, b"OTP1\0\0\0"), Some(0));
+    assert_eq!(vault.browser, [0; KEY]);
 }

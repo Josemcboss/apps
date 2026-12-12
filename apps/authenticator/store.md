@@ -6,6 +6,6 @@ Turn the crown to switch accounts, swipe back to the list, and hold a code to ed
 
 - Watch Pro 2 with FMC patched firmware and the App Loader.
 - Up to 20 accounts with a loader supporting the memory service. Older loaders support six.
-- Browser imports require Chrome or Edge with Web Bluetooth. Open Authenticator on the watch and approve the browser connection.
+- Browser imports require Chrome or Edge with Web Bluetooth. Approve the browser once on the watch. After reopening Authenticator, unlock it with your PIN to reconnect.
 
 The vault uses a four-digit PIN. Someone with a copy of the encrypted vault can try PINs offline. Keep a backup in your original authenticator.

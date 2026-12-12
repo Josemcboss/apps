@@ -1361,7 +1361,6 @@ enum View {
     PairApprove,
     ConfirmDelete,
     Detail,
-    Paused,
 }
 
 struct App<'a> {
@@ -1439,11 +1438,6 @@ impl<'a> App<'a> {
         self.pin.zeroize();
         self.pin_len = 0;
         self.link = Link::new();
-        if self.saved && self.vault_problem.is_none() {
-            if let Some(salt) = transfer.browser_salt(api) {
-                self.link.unlock_browser(&salt);
-            }
-        }
         self.pair.clear();
         self.selected = 0;
         self.list_page = 0;
@@ -1968,8 +1962,7 @@ impl<'a> App<'a> {
             self.pin.zeroize();
             self.pin_len = 0;
             if self.pair.state == 2 {
-                if self.persist(api, transfer) {
-                    self.activate_browser();
+                if self.approve_browser(api, transfer) {
                     self.pair.state = 3;
                 } else {
                     self.pair.clear();
@@ -2061,9 +2054,25 @@ impl<'a> App<'a> {
 
     #[inline(never)]
     fn activate_browser(&mut self) {
-        if let Some(key) = &self.vault_key {
-            self.link.unlock_browser(&key.salt);
+        if self.vault_key.is_some() && self.vault.browser.iter().any(|&byte| byte != 0) {
+            self.link.set_browser(&self.vault.browser);
         }
+    }
+
+    fn approve_browser(&mut self, api: &Api, transfer: &mut Transfer) -> bool {
+        let Some(key) = self.pair.key() else {
+            return false;
+        };
+        let mut previous = self.vault.browser;
+        self.vault.browser.copy_from_slice(key);
+        let saved = self.persist(api, transfer);
+        if saved {
+            self.activate_browser();
+        } else {
+            self.vault.browser.copy_from_slice(&previous);
+        }
+        previous.zeroize();
+        saved
     }
 
     fn pair_screen(&self, b: &mut Batch, ui: &Ui, error: bool) -> Result<(), LvError> {
@@ -2110,7 +2119,9 @@ impl<'a> App<'a> {
             self.pin.zeroize();
             self.pin_len = 0;
             if opened {
-                self.activate_browser();
+                if !self.approve_browser(api, transfer) {
+                    return ui.pin_screen(b, "Link browser", 0, "Couldn't save. Try again.");
+                }
                 self.pair.state = 3;
                 ui.feedback(Feedback::Tick);
                 return self.show_list(b, ui);
@@ -2154,27 +2165,25 @@ impl<'a> App<'a> {
         packet: &[u8],
     ) -> Result<(), LvError> {
         match packet {
-            [b'J', value @ ..] if value.len() == 32 => {
-                if matches!(self.view, View::List | View::Locked) && self.vault_problem.is_none() {
-                    self.pair.begin(api, value.try_into().unwrap());
-                } else {
-                    api.send(b"J\x02");
-                }
+            b"H" => {
+                api.send(&[b'H', u8::from(self.saved && self.vault_key.is_none())]);
                 return Ok(());
             }
-            [b'V', value @ ..] if value.len() == 32 => {
-                if matches!(self.view, View::List | View::Locked)
-                    && self.pair.finish(api, value.try_into().unwrap())
-                {
-                    self.pin.zeroize();
-                    self.first_pin.zeroize();
-                    self.pin_len = 0;
-                    self.view = if self.saved {
-                        View::PairApprove
-                    } else {
-                        View::PinSetup
-                    };
-                    self.pair_screen(b, ui, false)?;
+            [b'J', value @ ..] if value.len() == 64 => {
+                if matches!(self.view, View::List | View::Locked) && self.vault_problem.is_none() {
+                    if self.pair.begin(api, value.try_into().unwrap()) {
+                        self.pin.zeroize();
+                        self.first_pin.zeroize();
+                        self.pin_len = 0;
+                        self.view = if self.saved {
+                            View::PairApprove
+                        } else {
+                            View::PinSetup
+                        };
+                        self.pair_screen(b, ui, false)?;
+                    }
+                } else {
+                    api.send(b"J\x02");
                 }
                 return Ok(());
             }
@@ -2242,20 +2251,9 @@ impl<'a> App<'a> {
             }
             [b'C', bytes @ ..] if bytes.len() == 24 => {
                 let status = self.change_pin(api, transfer, bytes.try_into().unwrap());
-                if status == 0 && self.link.paired_request() {
-                    if let Some(key) = &self.vault_key {
-                        let mut reply = [0; 66];
-                        reply[0] = b'C';
-                        reply[2..].copy_from_slice(&Link::browser_key(&key.salt));
-                        self.link.reply(api, stamp, &reply);
-                        reply.zeroize();
-                    }
-                    self.pair.clear();
-                } else {
-                    self.link.reply(api, stamp, &[b'C', status]);
-                }
+                self.link.reply(api, stamp, &[b'C', status]);
                 if status == 0 {
-                    self.activate_browser();
+                    self.pair.clear();
                 }
             }
             [b'K', index, pin @ ..] if pin.len() == PIN => {
@@ -2482,8 +2480,12 @@ fn run(
     }
     b.submit(lv)?;
     let mut touch_start = None;
+    let mut paused = false;
+    let mut clock_checked = api.now();
     loop {
-        let wait = if app.waiting_roll.is_some()
+        let wait = if paused {
+            u32::MAX
+        } else if app.waiting_roll.is_some()
             || app.roll_started.is_some()
             || app
                 .code
@@ -2491,7 +2493,7 @@ fn run(
                 .is_some_and(|code| code.next().is_some() && code.remaining(api.now()) <= ROLL_MS)
         {
             24
-        } else if app.code.is_some() {
+        } else if app.view == View::Detail {
             75
         } else {
             u32::MAX
@@ -2584,17 +2586,8 @@ fn run(
                 }
                 PAUSE => {
                     ui.quiet(api);
-                    if !matches!(
-                        app.view,
-                        View::Field
-                            | View::Form
-                            | View::Review
-                            | View::TimeZone
-                            | View::PinSetup
-                            | View::PairApprove
-                    ) {
-                        app.view = View::Paused;
-                    }
+                    paused = true;
+                    touch_start = None;
                     app.code = None;
                     app.waiting_roll = None;
                     app.roll_started = None;
@@ -2606,19 +2599,27 @@ fn run(
                         ui.set_scene(b, Scene::None)?;
                     }
                 }
-                RESUME => match app.view {
-                    View::Field => ui.field(b, &app.draft, None, true)?,
-                    View::PinSetup => ui.set_scene(b, Scene::Unlock)?,
-                    View::PairApprove => app.pair_screen(b, ui, false)?,
-                    View::Form => app.form(b, ui)?,
-                    View::Review => app.review(b, ui, "")?,
-                    View::TimeZone => app.time_zone(b, ui, 0)?,
-                    _ if app.saved && app.vault_key.is_none() => {
-                        app.view = View::Locked;
-                        ui.locked(b, app.vault_problem, app.pin_len, false)?;
+                RESUME => {
+                    paused = false;
+                    clock_checked = now;
+                    match app.view {
+                        View::Detail if app.account().is_some() && app.vault_key.is_some() => {
+                            app.open_code(api, b, ui, now)?;
+                        }
+                        View::Actions | View::ConfirmDelete => ui.set_scene(b, Scene::Manager)?,
+                        View::Field => ui.field(b, &app.draft, None, true)?,
+                        View::PinSetup => ui.set_scene(b, Scene::Unlock)?,
+                        View::PairApprove => app.pair_screen(b, ui, false)?,
+                        View::Form => app.form(b, ui)?,
+                        View::Review => app.review(b, ui, "")?,
+                        View::TimeZone => app.time_zone(b, ui, 0)?,
+                        _ if app.saved && app.vault_key.is_none() => {
+                            app.view = View::Locked;
+                            ui.locked(b, app.vault_problem, app.pin_len, false)?;
+                        }
+                        _ => app.show_list(b, ui)?,
                     }
-                    _ => app.show_list(b, ui)?,
-                },
+                }
                 LV if e.y == CLICKED && app.view == View::Locked => {
                     if let Some(button) = ui.keypad.iter().position(|button| button.0 == e.x as u16)
                     {
@@ -2740,6 +2741,27 @@ fn run(
                     }
                 }
                 _ => {}
+            }
+        }
+        if paused {
+            if !b.bytes().is_empty() {
+                b.submit(lv)?;
+            }
+            continue;
+        }
+        if app.view == View::Detail && now.wrapping_sub(clock_checked) >= 1_000 {
+            clock_checked = now;
+            if let Some(actual) = app.vault.code(api, app.selected, now) {
+                let changed = app.code.as_ref().is_none_or(|cached| {
+                    cached.remaining(now) > ROLL_MS
+                        && (cached.digits() != actual.digits()
+                            || cached.remaining(now).abs_diff(actual.remaining(now)) > 1_000)
+                });
+                if changed {
+                    app.waiting_roll = None;
+                    app.roll_started = None;
+                    app.show_code(api, b, ui, actual, now)?;
+                }
             }
         }
         if let Some(code) = &app.code {

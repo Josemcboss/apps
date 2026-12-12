@@ -11,7 +11,7 @@ mod manual;
 mod model;
 #[cfg(any(test, target_os = "none"))]
 mod offline;
-#[cfg(target_os = "none")]
+#[cfg(any(test, target_os = "none"))]
 mod pair;
 #[cfg(any(test, target_os = "none"))]
 mod security;
