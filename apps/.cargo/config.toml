@@ -3,7 +3,7 @@ target = "thumbv7em-none-eabi"
 target-dir = "../target"
 
 [target.thumbv7em-none-eabi]
-rustflags = ["-C", "link-arg=-Tapp.ld", "-C", "link-arg=--emit-relocs", "-C", "target-feature=+no-movt", "--check-cfg=cfg(wp2_sim)"]
+rustflags = ["-C", "link-arg=-Tapp.ld", "-C", "link-arg=--emit-relocs", "-C", "target-feature=+no-movt", "--cfg", "aes_compact", "--cfg", 'sha2_backend_soft="compact"', "--check-cfg=cfg(wp2_sim)"]
 
 # host builds: cargo test, and the wp2-apps simulator (--cfg wp2_sim)
 [target.'cfg(not(target_os = "none"))']

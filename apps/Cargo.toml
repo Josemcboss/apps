@@ -28,3 +28,6 @@ codegen-units = 1
 # Storage is a read-mostly utility; keep its package small without changing other apps.
 [profile.release.package.storage]
 opt-level = "z"
+
+[profile.release.package.authenticator]
+opt-level = "z"
