@@ -1,0 +1,4 @@
+name = "HR Zones"
+summary = "Buzzes when your pulse leaves your training zone"
+version = "0.1.0"
+author = "CMF Tech Community"
