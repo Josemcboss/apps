@@ -142,7 +142,8 @@ mod device {
             }
             let wait = if paused { u32::MAX } else { m.wait(api.now()) };
             let Some(e) = api.event(wait) else {
-                // a timed-out send may have changed find_state / silent()
+                // a due retry (or giving up) changes find_state / silent(): poll first, then draw
+                send_due(api, &mut m);
                 if detail.is_none() {
                     draw_list(api, &m, top);
                 }
