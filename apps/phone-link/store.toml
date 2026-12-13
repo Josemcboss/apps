@@ -1,0 +1,4 @@
+name = "Phone"
+summary = "Ring your phone and read its notifications on the watch"
+version = "0.1.0"
+author = "CMF Tech Community"
