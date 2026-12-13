@@ -61,6 +61,7 @@ mod device {
         api.rect(0, 0, api.width, api.height, BLACK);
         let zone = range.zone(bpm);
         let (status, colour) = match zone {
+            Zone::NoReading if bpm < 0 => ("No HR on this watch", RED),
             Zone::NoReading => ("Reading pulse...", GREY),
             Zone::Below => ("SPEED UP", BLUE),
             Zone::In => ("IN ZONE", GREEN),
@@ -115,8 +116,12 @@ mod device {
         let mut buzz: &[(bool, u16)] = &[];
         let mut step_end: u32 = 0;
 
-        api.heart_rate(true);
-        api.keep_screen_on(true);
+        // the simulator's lv_submit always fails (its pulse is faked); the WP3 loader has no heart rate yet (-19)
+        if api.heart_rate(true) >= 0 || cfg!(wp2_sim) {
+            api.keep_screen_on(true);
+        } else {
+            bpm = -1; // no sensor: say so instead of "Reading pulse..." forever
+        }
         draw(api, bpm, range, editing_high);
         loop {
             let timeout = if buzz.is_empty() { u32::MAX } else { (step_end.wrapping_sub(api.now()) as i32).max(0) as u32 };
